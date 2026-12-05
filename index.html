@@ -190,9 +190,13 @@
 
         .parking-tab-group {
             display: flex; background-color: rgba(26, 29, 41, 0.88); border-radius: 12px;
-            padding: 4px; margin-bottom: 16px; align-items: center; gap: 4px; border: 1px solid rgba(255, 255, 255, 0.08);
+            padding: 4px; margin-bottom: 16px; align-items: center; gap: 3px; border: 1px solid rgba(255, 255, 255, 0.08);
         }
-        .parking-tab-btn { flex: 1; background: none; border: none; color: #d1d5db; padding: 10px 4px; font-size: 14px; font-weight: 600; border-radius: 10px; cursor: pointer; text-align: center; white-space: nowrap; }
+        .parking-tab-btn {
+            flex: 1; background: none; border: none; color: #d1d5db; padding: 9px 2px;
+            font-size: 12.5px; font-weight: 600; border-radius: 10px; cursor: pointer;
+            text-align: center; white-space: nowrap;
+        }
         .parking-tab-btn.active { background-color: #f0a500; color: #12141c; }
         .parking-section { display: none; }
         .parking-section.active { display: block; }
@@ -241,8 +245,8 @@
         .contact-card.hq-card { border-left: 3px solid #f59e0b; background-color: rgba(28, 31, 46, 0.95); }
         .contact-card.branch-card { border-left: 3px solid #3b82f6; }
         .contact-left { display: flex; align-items: center; gap: 8px; }
-        .contact-name { font-weight: 700; font-size: 16px; color: #ffffff; }
-        .contact-role { font-size: 12px; font-weight: 700; padding: 2px 7px; border-radius: 5px; }
+        .contact-name { display: inline-block; width: 54px; flex-shrink: 0; font-weight: 700; font-size: 16px; color: #ffffff; }
+        .contact-role { font-size: 12px; font-weight: 700; padding: 2px 7px; border-radius: 5px; flex-shrink: 0; }
         .contact-phone { font-size: 15px; font-weight: 600; color: #ffffff; }
 
         .call-icon-btn {
@@ -442,10 +446,11 @@
         <div style="font-size: 15px; color: #e5e7eb; margin-bottom: 14px; font-weight: 500;">도면은 확대해서 볼 수 있습니다.</div>
 
         <div class="parking-tab-group">
-            <button id="p-btn-b4" class="parking-tab-btn active" onclick="switchParkingTab('b4')">지하 4층</button>
-            <button id="p-btn-b5" class="parking-tab-btn" onclick="switchParkingTab('b5')">지하 5층</button>
+            <button id="p-btn-b4" class="parking-tab-btn active" onclick="switchParkingTab('b4')">지하4층</button>
+            <button id="p-btn-b5" class="parking-tab-btn" onclick="switchParkingTab('b5')">지하5층</button>
             <button id="p-btn-rear" class="parking-tab-btn" onclick="switchParkingTab('rear')">후문</button>
-            <button id="p-btn-exec" class="parking-tab-btn" onclick="switchParkingTab('exec')">임원 차량</button>
+            <button id="p-btn-saemaul" class="parking-tab-btn" onclick="switchParkingTab('saemaul')">새마을 주차장</button>
+            <button id="p-btn-exec" class="parking-tab-btn" onclick="switchParkingTab('exec')">임원차량</button>
         </div>
 
         <div id="parking-b4" class="parking-section active">
@@ -507,6 +512,16 @@
                         <div class="parking-entrance">후문주차장<br>입구</div>
                     </div>
                 </div>
+            </div>
+        </div>
+
+        <div id="parking-saemaul" class="parking-section">
+            <div class="event-card" style="border-left: 3px solid #10b981;">
+                <div style="font-weight: 700; margin-bottom: 8px; color: #34d399; font-size: 16px;">새마을 운동 중앙회 주차 안내</div>
+                <div style="font-size: 15px; color: #e5e7eb; line-height: 1.6;">지하 2층, 3층, 4층, 5층 하객 주차</div>
+            </div>
+            <div class="main-card">
+                <div class="empty-msg">배치도는 없음</div>
             </div>
         </div>
 
@@ -682,7 +697,7 @@
 
         <div class="contact-card branch-card">
             <div class="contact-left">
-                <span class="contact-name">함   성</span>
+                <span class="contact-name">함성</span>
                 <span class="contact-role" style="color:#38bdf8; background-color:rgba(56,189,248,0.1);">팀원</span>
             </div>
             <div style="display: flex; gap: 10px; align-items: center;">
@@ -718,7 +733,7 @@
 
         <div class="contact-card branch-card">
             <div class="contact-left">
-                <span class="contact-name">지   준</span>
+                <span class="contact-name">지준</span>
                 <span class="contact-role" style="color:#38bdf8; background-color:rgba(56,189,248,0.1);">조장</span>
             </div>
             <div style="display: flex; gap: 10px; align-items: center;">
@@ -1256,7 +1271,7 @@
                             valueStyle = 'color: #fbcfe8; font-weight: 700; font-size: 16px;';
                             labelColor = '#f472b6';
                         } else if (pureKey.includes('상담일시')) {
-                            valueStyle = 'color: #38bdf8; font-weight: 600; font-size: 15px;';
+                            valueStyle = 'color: #ffffff; font-weight: 600; font-size: 15px;';
                             labelColor = '#38bdf8';
                         }
 
@@ -1422,7 +1437,7 @@
                             valueStyle = 'color: #fbcfe8; font-weight: 700; font-size: 16px;';
                             labelColor = '#f472b6';
                         } else if (pureKey.includes('상담일시')) {
-                            valueStyle = 'color: #38bdf8; font-weight: 600; font-size: 15px;';
+                            valueStyle = 'color: #ffffff; font-weight: 600; font-size: 15px;';
                             labelColor = '#38bdf8';
                         }
 
