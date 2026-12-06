@@ -5,14 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>더채플대치 발렛</title>
     <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js">
-    // =========================================================================
     // 📥 파일 첨부 파싱 및 Google Spreadsheet 등록 로직
-    // =========================================================================
     let parsedUploadState = {
-        target: null,       // 'weekly' | 'monthly' | 'consult'
-        sheetName: null,    // 'wedding_weekly' | 'wedding_monthly' | 'consulting'
-        rows: [],           // 배열의 배열 (헤더 제외 순수 데이터 행)
-        headers: [],        // 미리보기용 컬럼명
+        target: null,
+        sheetName: null,
+        rows: [],
+        headers: [],
         workbook: null,
         rawFile: null
     };
@@ -39,11 +37,13 @@
 
     function openUploadModal() {
         resetUploadState();
-        document.getElementById('uploadModal').classList.add('active');
+        const modal = document.getElementById('uploadModal');
+        if (modal) modal.classList.add('active');
     }
 
     function closeUploadModal() {
-        document.getElementById('uploadModal').classList.remove('active');
+        const modal = document.getElementById('uploadModal');
+        if (modal) modal.classList.remove('active');
     }
 
     function resetUploadState() {
@@ -102,13 +102,13 @@
         const lowerName = file.name.toLowerCase();
         const isImage = /\.(png|jpg|jpeg|webp)$/i.test(lowerName);
 
-        if (isImage || selectedTarget === 'monthly' && isImage) {
+        if (isImage) {
             await parseMonthlyImageFile(file);
             return;
         }
 
         if (typeof XLSX === 'undefined') {
-            setUploadBanner('엑셀 파싱 라이브러리(SheetJS)가 로드되지 않았습니다. 인터넷 연결을 확인해 주세요.', 'error');
+            setUploadBanner('엑셀 파싱 라이브러리(SheetJS)가 로드되지 않았습니다.', 'error');
             return;
         }
 
@@ -139,7 +139,6 @@
             } else if (detected === 'weekly') {
                 const sheetSelect = document.getElementById('weeklySheetSelect');
                 sheetSelect.innerHTML = wb.SheetNames.map(s => `<option value="${s}">${s}</option>`).join('');
-                // 파일명에서 주차(예: 12월 1주)와 일치하는 시트 자동 선택
                 const weekMatch = file.name.match(/(\d+월\s*\d+주)/);
                 if (weekMatch) {
                     const targetKey = weekMatch[1].replace(/\s+/g, '');
@@ -159,8 +158,6 @@
         }
     }
 
-    // 1) 방문예약현황 (상담일정 -> consulting 시트)
-    // 저장 포맷: 번호 | 상담일시 | 예식일 | 신부신랑명
     function parseConsultWorkbook(wb) {
         const sheet = wb.Sheets[wb.SheetNames[0]];
         const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
@@ -196,13 +193,11 @@
 
             if (!rawConsult && !names) continue;
 
-            // "2026/12/06 11:00 (1차)" -> "2026-12-06 11:00"
             let cleanConsult = rawConsult
                 .replace(/\s*\(\d+차\)/g, '')
                 .replace(/(\d{4})\/(\d{1,2})\/(\d{1,2})/, (_, y, m, d) => `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`)
                 .trim();
 
-            // "2027/12/11" -> "2027-12-11" (미정 "__"은 그대로 유지)
             let cleanWedding = rawWedding
                 .replace(/(\d{4})\/(\d{1,2})\/(\d{1,2}|__)/, (_, y, m, d) => `${y}-${m.padStart(2, '0')}-${d.length === 1 ? '0' + d : d}`)
                 .trim();
@@ -210,7 +205,6 @@
             extracted.push([num || String(extracted.length + 1), cleanConsult, cleanWedding, names]);
         }
 
-        // 방문예약자 시간 순서대로 정렬
         extracted.sort((a, b) => a[1].localeCompare(b[1]) || Number(a[0]) - Number(b[0]));
         extracted.forEach((row, i) => { row[0] = String(i + 1); });
 
@@ -223,13 +217,10 @@
         renderUploadPreview();
     }
 
-    // 2) 주간행사표 (주간웨딩 -> wedding_weekly 시트)
-    // 저장 포맷: 날짜 | 시간 | 지불보증 | 웨딩카 | 대형버스 | 혼주차량
     function parseWeeklyWorkbookSheet(wb, sheetName, fileName) {
         const sheet = wb.Sheets[sheetName];
         const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
 
-        // 연도 추론 (파일명 _261204 또는 현재 연도)
         let baseYear = currentYear;
         const fnYearMatch = fileName.match(/_?(20\d{2}|2\d)\d{4}/);
         if (fnYearMatch) {
@@ -252,7 +243,7 @@
         }
 
         if (rowDateTime === -1) {
-            setUploadBanner('주간행사표에서 "예식일시" 행을 찾지 못했습니다. 올바른 주간행사표 파일인지 확인해 주세요.', 'error');
+            setUploadBanner('주간행사표에서 "예식일시" 행을 찾지 못했습니다.', 'error');
             return;
         }
 
@@ -263,8 +254,6 @@
             const cellStr = String(dtRow[c] || '').trim();
             if (!cellStr) continue;
 
-            // 예: "12월 05일 토
-11:00"
             const m = cellStr.match(/(\d{1,2})월\s*(\d{1,2})일[^\d]*(\d{1,2}:\d{2})/);
             if (!m) continue;
 
@@ -273,7 +262,6 @@
             const time = m[3].padStart(5, '0');
             const dateStr = `${baseYear}-${month}-${day}`;
 
-            // 지불보증/예상인원: c열(지불보증) / c+1열(예상인원)
             let guarantee = '';
             if (rowGuarantee >= 0) {
                 const g1 = matrix[rowGuarantee][c];
@@ -284,20 +272,17 @@
                 else if (n1 !== '') guarantee = String(n1);
             }
 
-            // 액자 / 대형버스: c열(액자), c+1열(대형버스)
             let bus = '';
             if (rowBus >= 0) {
                 const rawBus = String(matrix[rowBus][c + 1] || matrix[rowBus][c] || '').trim();
                 bus = rawBus.replace(/\r?\n+/g, ' / ');
             }
 
-            // 웨딩카: c열
             let weddingCar = '';
             if (rowWeddingCar >= 0) {
                 weddingCar = String(matrix[rowWeddingCar][c] || '').trim().replace(/\r?\n+/g, ' / ');
             }
 
-            // 혼주차량: c열
             let honjuCar = '';
             if (rowHonjuCar >= 0) {
                 honjuCar = String(matrix[rowHonjuCar][c] || '').trim().replace(/\r?\n+/g, ' ').replace(/\s*\/\s*/g, ' / ');
@@ -306,7 +291,6 @@
             extracted.push([dateStr, time, guarantee, weddingCar, bus, honjuCar]);
         }
 
-        // 최신 날짜 및 시간 순 정렬
         extracted.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
 
         parsedUploadState.target = 'weekly';
@@ -318,7 +302,6 @@
         renderUploadPreview();
     }
 
-    // 3-A) 월간웨딩 엑셀/CSV 파싱 (wedding_monthly 시트)
     function parseMonthlyWorkbook(wb) {
         const sheet = wb.Sheets[wb.SheetNames[0]];
         const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
@@ -349,7 +332,6 @@
         renderUploadPreview();
     }
 
-    // 3-B) 월간웨딩 이미지(PNG/JPG) OCR 파싱 ("2026년 12월 운영 스케줄" 및 날짜별 타임)
     async function parseMonthlyImageFile(file) {
         setUploadBanner('이미지에서 "YYYY년 MM월 운영 스케줄" 및 예식 타임을 인식 중입니다 (약 5~15초 소요)...', 'warn');
         try {
@@ -366,7 +348,6 @@
             const year = titleMatch ? Number(titleMatch[1]) : currentYear;
             const month = titleMatch ? Number(titleMatch[2]) : currentMonth;
 
-            // 이미지 내 날짜(1~31)와 예식 시간(11:00, 12:30, 13:00, 14:00, 15:00, 17:00, 18:00, 19:00 등) 패턴 추출
             const extracted = [];
             const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
             let activeDay = null;
@@ -391,9 +372,9 @@
             parsedUploadState.rows = extracted;
 
             if (extracted.length === 0) {
-                setUploadBanner(`이미지 상단 인식 결과: ${year}년 ${month}월. 표 격자 이미지라 자동 타임 추출이 0건입니다. 월간 데이터는 엑셀/CSV로 올리거나 시트에 직접 입력해 주세요.`, 'warn');
+                setUploadBanner(`인식 결과: ${year}년 ${month}월. 표 격자 이미지라 자동 추출이 0건입니다. 월간 스케줄은 엑셀/CSV로 올려주세요.`, 'warn');
             } else {
-                setUploadBanner(`${year}년 ${month}월 운영 스케줄 이미지에서 ${extracted.length}건 추출 완료 (누락 건이 없는지 미리보기를 꼭 확인하세요).`);
+                setUploadBanner(`${year}년 ${month}월 운영 스케줄 이미지에서 ${extracted.length}건 추출 완료.`);
             }
             renderUploadPreview();
         } catch (err) {
@@ -447,7 +428,6 @@
         btn.innerText = '등록 전송 중...';
 
         try {
-            // CORS preflight 방지를 위해 text/plain으로 JSON 문자열 전송
             const res = await fetch(SCRIPT_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
