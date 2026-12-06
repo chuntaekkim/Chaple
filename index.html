@@ -4,460 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>더채플대치 발렛</title>
-    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js">
-    // 📥 파일 첨부 파싱 및 Google Spreadsheet 등록 로직
-    let parsedUploadState = {
-        target: null,
-        sheetName: null,
-        rows: [],
-        headers: [],
-        workbook: null,
-        rawFile: null
-    };
-
-    document.addEventListener("DOMContentLoaded", function() {
-        const dz = document.getElementById('uploadDropzone');
-        if (dz) {
-            dz.addEventListener('dragover', function(e) {
-                e.preventDefault();
-                dz.classList.add('dragover');
-            });
-            dz.addEventListener('dragleave', function() {
-                dz.classList.remove('dragover');
-            });
-            dz.addEventListener('drop', function(e) {
-                e.preventDefault();
-                dz.classList.remove('dragover');
-                if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                    handleScheduleFile(e.dataTransfer.files[0]);
-                }
-            });
-        }
-    });
-
-    function openUploadModal() {
-        resetUploadState();
-        const modal = document.getElementById('uploadModal');
-        if (modal) modal.classList.add('active');
-    }
-
-    function closeUploadModal() {
-        const modal = document.getElementById('uploadModal');
-        if (modal) modal.classList.remove('active');
-    }
-
-    function resetUploadState() {
-        parsedUploadState = { target: null, sheetName: null, rows: [], headers: [], workbook: null, rawFile: null };
-        const fInput = document.getElementById('scheduleFileInput');
-        if (fInput) fInput.value = '';
-        document.getElementById('selectedFileName').innerText = '지원 형식: 주간행사표(.xlsx), 방문예약현황(.xlsx), 월간스케줄(.png/.jpg)';
-        document.getElementById('weeklySheetSelectWrap').style.display = 'none';
-        document.getElementById('weeklySheetSelect').innerHTML = '';
-        document.getElementById('uploadStatusBanner').style.display = 'none';
-        document.getElementById('previewCountBadge').innerText = '0건';
-        document.getElementById('uploadPreviewContainer').innerHTML = '<div style="padding: 18px; text-align: center; color: #94a3b8; font-size: 13px;">파일을 첨부하면 추출된 내용이 표시됩니다.</div>';
-        document.getElementById('btnSubmitSchedule').disabled = true;
-    }
-
-    function setUploadBanner(msg, type = 'info') {
-        const el = document.getElementById('uploadStatusBanner');
-        if (!el) return;
-        el.style.display = 'block';
-        el.innerText = msg;
-        if (type === 'error') {
-            el.style.backgroundColor = 'rgba(239, 68, 68, 0.18)';
-            el.style.color = '#fca5a5';
-            el.style.borderColor = 'rgba(239, 68, 68, 0.45)';
-        } else if (type === 'warn') {
-            el.style.backgroundColor = 'rgba(245, 158, 11, 0.18)';
-            el.style.color = '#fcd34d';
-            el.style.borderColor = 'rgba(245, 158, 11, 0.45)';
-        } else {
-            el.style.backgroundColor = 'rgba(59, 130, 246, 0.15)';
-            el.style.color = '#93c5fd';
-            el.style.borderColor = 'rgba(59, 130, 246, 0.3)';
-        }
-    }
-
-    function onUploadTargetChange() {
-        if (parsedUploadState.rawFile) {
-            handleScheduleFile(parsedUploadState.rawFile);
-        }
-    }
-
-    function reparseCurrentWorkbook() {
-        if (!parsedUploadState.workbook) return;
-        const sheetName = document.getElementById('weeklySheetSelect').value;
-        parseWeeklyWorkbookSheet(parsedUploadState.workbook, sheetName, parsedUploadState.rawFile.name);
-    }
-
-    async function handleScheduleFile(file) {
-        if (!file) return;
-        parsedUploadState.rawFile = file;
-        document.getElementById('selectedFileName').innerText = `선택된 파일: ${file.name}`;
-        document.getElementById('weeklySheetSelectWrap').style.display = 'none';
-        document.getElementById('btnSubmitSchedule').disabled = true;
-
-        const selectedTarget = document.getElementById('uploadTargetType').value;
-        const lowerName = file.name.toLowerCase();
-        const isImage = /\.(png|jpg|jpeg|webp)$/i.test(lowerName);
-
-        if (isImage) {
-            await parseMonthlyImageFile(file);
-            return;
-        }
-
-        if (typeof XLSX === 'undefined') {
-            setUploadBanner('엑셀 파싱 라이브러리(SheetJS)가 로드되지 않았습니다.', 'error');
-            return;
-        }
-
-        try {
-            const arrayBuffer = await file.arrayBuffer();
-            const wb = XLSX.read(arrayBuffer, { type: 'array' });
-            parsedUploadState.workbook = wb;
-
-            let detected = selectedTarget;
-            if (detected === 'auto') {
-                if (lowerName.includes('방문예약') || lowerName.includes('상담') || wb.SheetNames.some(s => s.includes('방문예약'))) {
-                    detected = 'consult';
-                } else if (lowerName.includes('주간행사') || lowerName.includes('주간') || wb.SheetNames.some(s => s.includes('주_'))) {
-                    detected = 'weekly';
-                } else if (lowerName.includes('월간') || lowerName.includes('운영')) {
-                    detected = 'monthly';
-                } else {
-                    const firstSheet = wb.Sheets[wb.SheetNames[0]];
-                    const sampleText = XLSX.utils.sheet_to_csv(firstSheet).slice(0, 500);
-                    if (sampleText.includes('상담일시') || sampleText.includes('신부/신랑명')) detected = 'consult';
-                    else if (sampleText.includes('주  간  행  사  표') || sampleText.includes('예식일시')) detected = 'weekly';
-                    else detected = 'monthly';
-                }
-            }
-
-            if (detected === 'consult') {
-                parseConsultWorkbook(wb);
-            } else if (detected === 'weekly') {
-                const sheetSelect = document.getElementById('weeklySheetSelect');
-                sheetSelect.innerHTML = wb.SheetNames.map(s => `<option value="${s}">${s}</option>`).join('');
-                const weekMatch = file.name.match(/(\d+월\s*\d+주)/);
-                if (weekMatch) {
-                    const targetKey = weekMatch[1].replace(/\s+/g, '');
-                    const matchedSheet = wb.SheetNames.find(s => s.replace(/\s+/g, '').includes(targetKey));
-                    if (matchedSheet) sheetSelect.value = matchedSheet;
-                }
-                if (wb.SheetNames.length > 1) {
-                    document.getElementById('weeklySheetSelectWrap').style.display = 'block';
-                }
-                parseWeeklyWorkbookSheet(wb, sheetSelect.value, file.name);
-            } else {
-                parseMonthlyWorkbook(wb);
-            }
-        } catch (err) {
-            console.error(err);
-            setUploadBanner('엑셀 파일을 읽는 중 오류가 발생했습니다: ' + err.message, 'error');
-        }
-    }
-
-    function parseConsultWorkbook(wb) {
-        const sheet = wb.Sheets[wb.SheetNames[0]];
-        const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-
-        let headerRowIdx = -1;
-        for (let r = 0; r < Math.min(matrix.length, 10); r++) {
-            const rowStr = matrix[r].join('|');
-            if (rowStr.includes('상담일시') || rowStr.includes('신부/신랑명')) {
-                headerRowIdx = r;
-                break;
-            }
-        }
-        if (headerRowIdx === -1) headerRowIdx = 2;
-
-        const headers = matrix[headerRowIdx].map(v => String(v).trim());
-        const idxNum = headers.findIndex(h => h === '번호');
-        const idxConsultDt = headers.findIndex(h => h.includes('상담일시'));
-        const idxWeddingDt = headers.findIndex(h => h.includes('예정예식일') || h.includes('예식일'));
-        const idxNames = headers.findIndex(h => h.includes('신부') || h.includes('신랑'));
-
-        const cNum = idxNum >= 0 ? idxNum : 0;
-        const cConsult = idxConsultDt >= 0 ? idxConsultDt : 4;
-        const cWedding = idxWeddingDt >= 0 ? idxWeddingDt : 5;
-        const cNames = idxNames >= 0 ? idxNames : 8;
-
-        const extracted = [];
-        for (let r = headerRowIdx + 1; r < matrix.length; r++) {
-            const row = matrix[r];
-            const num = String(row[cNum] || '').trim();
-            const rawConsult = String(row[cConsult] || '').trim();
-            const rawWedding = String(row[cWedding] || '').trim();
-            const names = String(row[cNames] || '').trim().replace(/\s+/g, '');
-
-            if (!rawConsult && !names) continue;
-
-            let cleanConsult = rawConsult
-                .replace(/\s*\(\d+차\)/g, '')
-                .replace(/(\d{4})\/(\d{1,2})\/(\d{1,2})/, (_, y, m, d) => `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`)
-                .trim();
-
-            let cleanWedding = rawWedding
-                .replace(/(\d{4})\/(\d{1,2})\/(\d{1,2}|__)/, (_, y, m, d) => `${y}-${m.padStart(2, '0')}-${d.length === 1 ? '0' + d : d}`)
-                .trim();
-
-            extracted.push([num || String(extracted.length + 1), cleanConsult, cleanWedding, names]);
-        }
-
-        extracted.sort((a, b) => a[1].localeCompare(b[1]) || Number(a[0]) - Number(b[0]));
-        extracted.forEach((row, i) => { row[0] = String(i + 1); });
-
-        parsedUploadState.target = 'consult';
-        parsedUploadState.sheetName = 'consulting';
-        parsedUploadState.headers = ['번호', '상담일시', '예식일', '신부신랑명'];
-        parsedUploadState.rows = extracted;
-
-        setUploadBanner(`상담일정(consulting) ${extracted.length}건 추출 완료. 기존 동일 날짜 데이터는 교체됩니다.`);
-        renderUploadPreview();
-    }
-
-    function parseWeeklyWorkbookSheet(wb, sheetName, fileName) {
-        const sheet = wb.Sheets[sheetName];
-        const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-
-        let baseYear = currentYear;
-        const fnYearMatch = fileName.match(/_?(20\d{2}|2\d)\d{4}/);
-        if (fnYearMatch) {
-            baseYear = fnYearMatch[1].length === 2 ? Number('20' + fnYearMatch[1]) : Number(fnYearMatch[1]);
-        }
-
-        let rowDateTime = -1;
-        let rowGuarantee = -1;
-        let rowBus = -1;
-        let rowWeddingCar = -1;
-        let rowHonjuCar = -1;
-
-        for (let r = 0; r < matrix.length; r++) {
-            const label = String(matrix[r][0] || '').replace(/\s+/g, '');
-            if (label.includes('예식일시')) rowDateTime = r;
-            else if (label.includes('지불보증')) rowGuarantee = r;
-            else if (label.includes('대형버스')) rowBus = r;
-            else if (label.includes('웨딩카')) rowWeddingCar = r;
-            else if (label.includes('혼주차량')) rowHonjuCar = r;
-        }
-
-        if (rowDateTime === -1) {
-            setUploadBanner('주간행사표에서 "예식일시" 행을 찾지 못했습니다.', 'error');
-            return;
-        }
-
-        const extracted = [];
-        const dtRow = matrix[rowDateTime];
-
-        for (let c = 1; c < dtRow.length; c++) {
-            const cellStr = String(dtRow[c] || '').trim();
-            if (!cellStr) continue;
-
-            const m = cellStr.match(/(\d{1,2})월\s*(\d{1,2})일[^\d]*(\d{1,2}:\d{2})/);
-            if (!m) continue;
-
-            const month = m[1].padStart(2, '0');
-            const day = m[2].padStart(2, '0');
-            const time = m[3].padStart(5, '0');
-            const dateStr = `${baseYear}-${month}-${day}`;
-
-            let guarantee = '';
-            if (rowGuarantee >= 0) {
-                const g1 = matrix[rowGuarantee][c];
-                const g2 = matrix[rowGuarantee][c + 1];
-                const n1 = g1 !== '' && !isNaN(Number(g1)) ? Math.round(Number(g1)) : String(g1 || '').trim();
-                const n2 = g2 !== '' && !isNaN(Number(g2)) ? Math.round(Number(g2)) : String(g2 || '').trim();
-                if (n1 !== '' && n2 !== '') guarantee = `${n1}/${n2}`;
-                else if (n1 !== '') guarantee = String(n1);
-            }
-
-            let bus = '';
-            if (rowBus >= 0) {
-                const rawBus = String(matrix[rowBus][c + 1] || matrix[rowBus][c] || '').trim();
-                bus = rawBus.replace(/\r?\n+/g, ' / ');
-            }
-
-            let weddingCar = '';
-            if (rowWeddingCar >= 0) {
-                weddingCar = String(matrix[rowWeddingCar][c] || '').trim().replace(/\r?\n+/g, ' / ');
-            }
-
-            let honjuCar = '';
-            if (rowHonjuCar >= 0) {
-                honjuCar = String(matrix[rowHonjuCar][c] || '').trim().replace(/\r?\n+/g, ' ').replace(/\s*\/\s*/g, ' / ');
-            }
-
-            extracted.push([dateStr, time, guarantee, weddingCar, bus, honjuCar]);
-        }
-
-        extracted.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
-
-        parsedUploadState.target = 'weekly';
-        parsedUploadState.sheetName = 'wedding_weekly';
-        parsedUploadState.headers = ['날짜', '시간', '지불보증', '웨딩카', '대형버스', '혼주차량'];
-        parsedUploadState.rows = extracted;
-
-        setUploadBanner(`주간웨딩 [${sheetName}] ${extracted.length}건 추출 완료. 동일 날짜 기존 행은 삭제 후 재등록됩니다.`);
-        renderUploadPreview();
-    }
-
-    function parseMonthlyWorkbook(wb) {
-        const sheet = wb.Sheets[wb.SheetNames[0]];
-        const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-        const extracted = [];
-
-        for (let r = 0; r < matrix.length; r++) {
-            const row = matrix[r].map(v => String(v).trim());
-            const joined = row.join(' ');
-            const dateMatch = joined.match(/(20\d{2})[-./](\d{1,2})[-./](\d{1,2})/);
-            if (!dateMatch) continue;
-            if (row[0] === '월' && row[1] === '예식일') continue;
-
-            const y = dateMatch[1];
-            const m = Number(dateMatch[2]);
-            const d = Number(dateMatch[3]);
-            const dateStr = `${y}-${String(m).padStart(2, '0')}-${d}`;
-            const timeMatch = joined.match(/(\d{1,2}:\d{2})/);
-            const timeStr = timeMatch ? timeMatch[1].padStart(5, '0') : '11:00';
-            extracted.push([String(m), dateStr, timeStr, '대치']);
-        }
-
-        parsedUploadState.target = 'monthly';
-        parsedUploadState.sheetName = 'wedding_monthly';
-        parsedUploadState.headers = ['월', '예식일', '시간', '구분'];
-        parsedUploadState.rows = extracted;
-
-        setUploadBanner(`월간웨딩 ${extracted.length}건 추출 완료.`);
-        renderUploadPreview();
-    }
-
-    async function parseMonthlyImageFile(file) {
-        setUploadBanner('이미지에서 "YYYY년 MM월 운영 스케줄" 및 예식 타임을 인식 중입니다 (약 5~15초 소요)...', 'warn');
-        try {
-            if (typeof Tesseract === 'undefined') {
-                setUploadBanner('이미지 OCR 라이브러리가 로드되지 않았습니다.', 'error');
-                return;
-            }
-            const worker = await Tesseract.createWorker('kor+eng');
-            const ret = await worker.recognize(file);
-            await worker.terminate();
-
-            const text = ret.data.text || '';
-            const titleMatch = text.match(/(20\d{2})\s*년\s*(\d{1,2})\s*월/);
-            const year = titleMatch ? Number(titleMatch[1]) : currentYear;
-            const month = titleMatch ? Number(titleMatch[2]) : currentMonth;
-
-            const extracted = [];
-            const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-            let activeDay = null;
-
-            for (const line of lines) {
-                const dayToken = line.match(/^(\d{1,2})(?:일|\s|$)/);
-                if (dayToken && Number(dayToken[1]) >= 1 && Number(dayToken[1]) <= 31) {
-                    activeDay = Number(dayToken[1]);
-                }
-                const times = line.match(/\b(1[0-9]|2[0-1]):(00|30)\b/g);
-                if (activeDay && times) {
-                    for (const t of times) {
-                        const dateStr = `${year}-${String(month).padStart(2, '0')}-${activeDay}`;
-                        extracted.push([String(month), dateStr, t, '대치']);
-                    }
-                }
-            }
-
-            parsedUploadState.target = 'monthly';
-            parsedUploadState.sheetName = 'wedding_monthly';
-            parsedUploadState.headers = ['월', '예식일', '시간', '구분'];
-            parsedUploadState.rows = extracted;
-
-            if (extracted.length === 0) {
-                setUploadBanner(`인식 결과: ${year}년 ${month}월. 표 격자 이미지라 자동 추출이 0건입니다. 월간 스케줄은 엑셀/CSV로 올려주세요.`, 'warn');
-            } else {
-                setUploadBanner(`${year}년 ${month}월 운영 스케줄 이미지에서 ${extracted.length}건 추출 완료.`);
-            }
-            renderUploadPreview();
-        } catch (err) {
-            console.error(err);
-            setUploadBanner('이미지 OCR 처리 중 오류: ' + err.message, 'error');
-        }
-    }
-
-    function renderUploadPreview() {
-        const container = document.getElementById('uploadPreviewContainer');
-        const badge = document.getElementById('previewCountBadge');
-        const btn = document.getElementById('btnSubmitSchedule');
-
-        const { headers, rows } = parsedUploadState;
-        badge.innerText = `${rows.length}건`;
-
-        if (!rows || rows.length === 0) {
-            container.innerHTML = '<div style="padding: 18px; text-align: center; color: #fca5a5; font-size: 13px;">추출된 일정 데이터가 없습니다.</div>';
-            btn.disabled = true;
-            return;
-        }
-
-        let html = '<table class="preview-table"><thead><tr>';
-        headers.forEach(h => { html += `<th>${h}</th>`; });
-        html += '</tr></thead><tbody>';
-
-        rows.forEach(r => {
-            html += '<tr>';
-            r.forEach(cell => {
-                const disp = String(cell || '');
-                html += `<td title="${disp.replace(/"/g, '&quot;')}">${disp.length > 26 ? disp.slice(0, 26) + '…' : disp}</td>`;
-            });
-            html += '</tr>';
-        });
-        html += '</tbody></table>';
-
-        container.innerHTML = html;
-        btn.disabled = false;
-    }
-
-    async function submitScheduleToSheet() {
-        const { target, sheetName, rows } = parsedUploadState;
-        if (!rows || rows.length === 0) return;
-
-        if (!confirm(`[${sheetName}] 시트에 총 ${rows.length}건을 등록하시겠습니까?\n(동일 날짜에 이미 등록된 데이터는 지우고 최신 내용으로 다시 등록됩니다.)`)) {
-            return;
-        }
-
-        const btn = document.getElementById('btnSubmitSchedule');
-        btn.disabled = true;
-        btn.innerText = '등록 전송 중...';
-
-        try {
-            const res = await fetch(SCRIPT_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify({
-                    action: 'upsertSchedule',
-                    target: target,
-                    sheetName: sheetName,
-                    rows: rows
-                })
-            });
-
-            const result = await res.json();
-            if (result && result.ok) {
-                alert(`✅ 등록 완료! (${sheetName} 시트: 총 ${result.inserted || rows.length}건 반영)`);
-                closeUploadModal();
-                localStorage.clear();
-                await loadData(true);
-            } else {
-                throw new Error((result && result.error) || '서버 응답 오류');
-            }
-        } catch (err) {
-            console.error(err);
-            alert('❌ 스프레드시트 등록 실패: ' + err.message + '\n(Apps Script에 doPost 코드가 배포되어 있는지 확인해 주세요.)');
-        } finally {
-            btn.disabled = false;
-            btn.innerText = '스프레드시트에 등록';
-        }
-    }
-
-</script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@500&family=Playfair+Display:ital,wght@0,400;1,400&display=swap');
@@ -2052,6 +1599,458 @@
         const targetBtn = document.getElementById('p-btn-' + floor);
         if (targetSec) targetSec.classList.add('active');
         if (targetBtn) targetBtn.classList.add('active');
+    }
+
+    // 📥 파일 첨부 파싱 및 Google Spreadsheet 등록 로직
+    let parsedUploadState = {
+        target: null,
+        sheetName: null,
+        rows: [],
+        headers: [],
+        workbook: null,
+        rawFile: null
+    };
+
+    document.addEventListener("DOMContentLoaded", function() {
+        const dz = document.getElementById('uploadDropzone');
+        if (dz) {
+            dz.addEventListener('dragover', function(e) {
+                e.preventDefault();
+                dz.classList.add('dragover');
+            });
+            dz.addEventListener('dragleave', function() {
+                dz.classList.remove('dragover');
+            });
+            dz.addEventListener('drop', function(e) {
+                e.preventDefault();
+                dz.classList.remove('dragover');
+                if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    handleScheduleFile(e.dataTransfer.files[0]);
+                }
+            });
+        }
+    });
+
+    function openUploadModal() {
+        resetUploadState();
+        const modal = document.getElementById('uploadModal');
+        if (modal) modal.classList.add('active');
+    }
+
+    function closeUploadModal() {
+        const modal = document.getElementById('uploadModal');
+        if (modal) modal.classList.remove('active');
+    }
+
+    function resetUploadState() {
+        parsedUploadState = { target: null, sheetName: null, rows: [], headers: [], workbook: null, rawFile: null };
+        const fInput = document.getElementById('scheduleFileInput');
+        if (fInput) fInput.value = '';
+        document.getElementById('selectedFileName').innerText = '지원 형식: 주간행사표(.xlsx), 방문예약현황(.xlsx), 월간스케줄(.png/.jpg)';
+        document.getElementById('weeklySheetSelectWrap').style.display = 'none';
+        document.getElementById('weeklySheetSelect').innerHTML = '';
+        document.getElementById('uploadStatusBanner').style.display = 'none';
+        document.getElementById('previewCountBadge').innerText = '0건';
+        document.getElementById('uploadPreviewContainer').innerHTML = '<div style="padding: 18px; text-align: center; color: #94a3b8; font-size: 13px;">파일을 첨부하면 추출된 내용이 표시됩니다.</div>';
+        document.getElementById('btnSubmitSchedule').disabled = true;
+    }
+
+    function setUploadBanner(msg, type = 'info') {
+        const el = document.getElementById('uploadStatusBanner');
+        if (!el) return;
+        el.style.display = 'block';
+        el.innerText = msg;
+        if (type === 'error') {
+            el.style.backgroundColor = 'rgba(239, 68, 68, 0.18)';
+            el.style.color = '#fca5a5';
+            el.style.borderColor = 'rgba(239, 68, 68, 0.45)';
+        } else if (type === 'warn') {
+            el.style.backgroundColor = 'rgba(245, 158, 11, 0.18)';
+            el.style.color = '#fcd34d';
+            el.style.borderColor = 'rgba(245, 158, 11, 0.45)';
+        } else {
+            el.style.backgroundColor = 'rgba(59, 130, 246, 0.15)';
+            el.style.color = '#93c5fd';
+            el.style.borderColor = 'rgba(59, 130, 246, 0.3)';
+        }
+    }
+
+    function onUploadTargetChange() {
+        if (parsedUploadState.rawFile) {
+            handleScheduleFile(parsedUploadState.rawFile);
+        }
+    }
+
+    function reparseCurrentWorkbook() {
+        if (!parsedUploadState.workbook) return;
+        const sheetName = document.getElementById('weeklySheetSelect').value;
+        parseWeeklyWorkbookSheet(parsedUploadState.workbook, sheetName, parsedUploadState.rawFile.name);
+    }
+
+    async function handleScheduleFile(file) {
+        if (!file) return;
+        parsedUploadState.rawFile = file;
+        document.getElementById('selectedFileName').innerText = `선택된 파일: ${file.name}`;
+        document.getElementById('weeklySheetSelectWrap').style.display = 'none';
+        document.getElementById('btnSubmitSchedule').disabled = true;
+
+        const selectedTarget = document.getElementById('uploadTargetType').value;
+        const lowerName = file.name.toLowerCase();
+        const isImage = /\.(png|jpg|jpeg|webp)$/i.test(lowerName);
+
+        if (isImage) {
+            await parseMonthlyImageFile(file);
+            return;
+        }
+
+        if (typeof XLSX === 'undefined') {
+            setUploadBanner('엑셀 파싱 라이브러리(SheetJS)가 로드되지 않았습니다.', 'error');
+            return;
+        }
+
+        try {
+            const arrayBuffer = await file.arrayBuffer();
+            const wb = XLSX.read(arrayBuffer, { type: 'array' });
+            parsedUploadState.workbook = wb;
+
+            let detected = selectedTarget;
+            if (detected === 'auto') {
+                if (lowerName.includes('방문예약') || lowerName.includes('상담') || wb.SheetNames.some(s => s.includes('방문예약'))) {
+                    detected = 'consult';
+                } else if (lowerName.includes('주간행사') || lowerName.includes('주간') || wb.SheetNames.some(s => s.includes('주_'))) {
+                    detected = 'weekly';
+                } else if (lowerName.includes('월간') || lowerName.includes('운영')) {
+                    detected = 'monthly';
+                } else {
+                    const firstSheet = wb.Sheets[wb.SheetNames[0]];
+                    const sampleText = XLSX.utils.sheet_to_csv(firstSheet).slice(0, 500);
+                    if (sampleText.includes('상담일시') || sampleText.includes('신부/신랑명')) detected = 'consult';
+                    else if (sampleText.includes('주  간  행  사  표') || sampleText.includes('예식일시')) detected = 'weekly';
+                    else detected = 'monthly';
+                }
+            }
+
+            if (detected === 'consult') {
+                parseConsultWorkbook(wb);
+            } else if (detected === 'weekly') {
+                const sheetSelect = document.getElementById('weeklySheetSelect');
+                sheetSelect.innerHTML = wb.SheetNames.map(s => `<option value="${s}">${s}</option>`).join('');
+                const weekMatch = file.name.match(/(\d+월\s*\d+주)/);
+                if (weekMatch) {
+                    const targetKey = weekMatch[1].replace(/\s+/g, '');
+                    const matchedSheet = wb.SheetNames.find(s => s.replace(/\s+/g, '').includes(targetKey));
+                    if (matchedSheet) sheetSelect.value = matchedSheet;
+                }
+                if (wb.SheetNames.length > 1) {
+                    document.getElementById('weeklySheetSelectWrap').style.display = 'block';
+                }
+                parseWeeklyWorkbookSheet(wb, sheetSelect.value, file.name);
+            } else {
+                parseMonthlyWorkbook(wb);
+            }
+        } catch (err) {
+            console.error(err);
+            setUploadBanner('엑셀 파일을 읽는 중 오류가 발생했습니다: ' + err.message, 'error');
+        }
+    }
+
+    function parseConsultWorkbook(wb) {
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+
+        let headerRowIdx = -1;
+        for (let r = 0; r < Math.min(matrix.length, 10); r++) {
+            const rowStr = matrix[r].join('|');
+            if (rowStr.includes('상담일시') || rowStr.includes('신부/신랑명')) {
+                headerRowIdx = r;
+                break;
+            }
+        }
+        if (headerRowIdx === -1) headerRowIdx = 2;
+
+        const headers = matrix[headerRowIdx].map(v => String(v).trim());
+        const idxNum = headers.findIndex(h => h === '번호');
+        const idxConsultDt = headers.findIndex(h => h.includes('상담일시'));
+        const idxWeddingDt = headers.findIndex(h => h.includes('예정예식일') || h.includes('예식일'));
+        const idxNames = headers.findIndex(h => h.includes('신부') || h.includes('신랑'));
+
+        const cNum = idxNum >= 0 ? idxNum : 0;
+        const cConsult = idxConsultDt >= 0 ? idxConsultDt : 4;
+        const cWedding = idxWeddingDt >= 0 ? idxWeddingDt : 5;
+        const cNames = idxNames >= 0 ? idxNames : 8;
+
+        const extracted = [];
+        for (let r = headerRowIdx + 1; r < matrix.length; r++) {
+            const row = matrix[r];
+            const num = String(row[cNum] || '').trim();
+            const rawConsult = String(row[cConsult] || '').trim();
+            const rawWedding = String(row[cWedding] || '').trim();
+            const names = String(row[cNames] || '').trim().replace(/\s+/g, '');
+
+            if (!rawConsult && !names) continue;
+
+            let cleanConsult = rawConsult
+                .replace(/\s*\(\d+차\)/g, '')
+                .replace(/(\d{4})\/(\d{1,2})\/(\d{1,2})/, (_, y, m, d) => `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`)
+                .trim();
+
+            let cleanWedding = rawWedding
+                .replace(/(\d{4})\/(\d{1,2})\/(\d{1,2}|__)/, (_, y, m, d) => `${y}-${m.padStart(2, '0')}-${d.length === 1 ? '0' + d : d}`)
+                .trim();
+
+            extracted.push([num || String(extracted.length + 1), cleanConsult, cleanWedding, names]);
+        }
+
+        extracted.sort((a, b) => a[1].localeCompare(b[1]) || Number(a[0]) - Number(b[0]));
+        extracted.forEach((row, i) => { row[0] = String(i + 1); });
+
+        parsedUploadState.target = 'consult';
+        parsedUploadState.sheetName = 'consulting';
+        parsedUploadState.headers = ['번호', '상담일시', '예식일', '신부신랑명'];
+        parsedUploadState.rows = extracted;
+
+        setUploadBanner(`상담일정(consulting) ${extracted.length}건 추출 완료. 기존 동일 날짜 데이터는 교체됩니다.`);
+        renderUploadPreview();
+    }
+
+    function parseWeeklyWorkbookSheet(wb, sheetName, fileName) {
+        const sheet = wb.Sheets[sheetName];
+        const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+
+        let baseYear = currentYear;
+        const fnYearMatch = fileName.match(/_?(20\d{2}|2\d)\d{4}/);
+        if (fnYearMatch) {
+            baseYear = fnYearMatch[1].length === 2 ? Number('20' + fnYearMatch[1]) : Number(fnYearMatch[1]);
+        }
+
+        let rowDateTime = -1;
+        let rowGuarantee = -1;
+        let rowBus = -1;
+        let rowWeddingCar = -1;
+        let rowHonjuCar = -1;
+
+        for (let r = 0; r < matrix.length; r++) {
+            const label = String(matrix[r][0] || '').replace(/\s+/g, '');
+            if (label.includes('예식일시')) rowDateTime = r;
+            else if (label.includes('지불보증')) rowGuarantee = r;
+            else if (label.includes('대형버스')) rowBus = r;
+            else if (label.includes('웨딩카')) rowWeddingCar = r;
+            else if (label.includes('혼주차량')) rowHonjuCar = r;
+        }
+
+        if (rowDateTime === -1) {
+            setUploadBanner('주간행사표에서 "예식일시" 행을 찾지 못했습니다.', 'error');
+            return;
+        }
+
+        const extracted = [];
+        const dtRow = matrix[rowDateTime];
+
+        for (let c = 1; c < dtRow.length; c++) {
+            const cellStr = String(dtRow[c] || '').trim();
+            if (!cellStr) continue;
+
+            const m = cellStr.match(/(\d{1,2})월\s*(\d{1,2})일[^\d]*(\d{1,2}:\d{2})/);
+            if (!m) continue;
+
+            const month = m[1].padStart(2, '0');
+            const day = m[2].padStart(2, '0');
+            const time = m[3].padStart(5, '0');
+            const dateStr = `${baseYear}-${month}-${day}`;
+
+            let guarantee = '';
+            if (rowGuarantee >= 0) {
+                const g1 = matrix[rowGuarantee][c];
+                const g2 = matrix[rowGuarantee][c + 1];
+                const n1 = g1 !== '' && !isNaN(Number(g1)) ? Math.round(Number(g1)) : String(g1 || '').trim();
+                const n2 = g2 !== '' && !isNaN(Number(g2)) ? Math.round(Number(g2)) : String(g2 || '').trim();
+                if (n1 !== '' && n2 !== '') guarantee = `${n1}/${n2}`;
+                else if (n1 !== '') guarantee = String(n1);
+            }
+
+            let bus = '';
+            if (rowBus >= 0) {
+                const rawBus = String(matrix[rowBus][c + 1] || matrix[rowBus][c] || '').trim();
+                bus = rawBus.replace(/\r?\n+/g, ' / ');
+            }
+
+            let weddingCar = '';
+            if (rowWeddingCar >= 0) {
+                weddingCar = String(matrix[rowWeddingCar][c] || '').trim().replace(/\r?\n+/g, ' / ');
+            }
+
+            let honjuCar = '';
+            if (rowHonjuCar >= 0) {
+                honjuCar = String(matrix[rowHonjuCar][c] || '').trim().replace(/\r?\n+/g, ' ').replace(/\s*\/\s*/g, ' / ');
+            }
+
+            extracted.push([dateStr, time, guarantee, weddingCar, bus, honjuCar]);
+        }
+
+        extracted.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+
+        parsedUploadState.target = 'weekly';
+        parsedUploadState.sheetName = 'wedding_weekly';
+        parsedUploadState.headers = ['날짜', '시간', '지불보증', '웨딩카', '대형버스', '혼주차량'];
+        parsedUploadState.rows = extracted;
+
+        setUploadBanner(`주간웨딩 [${sheetName}] ${extracted.length}건 추출 완료. 동일 날짜 기존 행은 삭제 후 재등록됩니다.`);
+        renderUploadPreview();
+    }
+
+    function parseMonthlyWorkbook(wb) {
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+        const extracted = [];
+
+        for (let r = 0; r < matrix.length; r++) {
+            const row = matrix[r].map(v => String(v).trim());
+            const joined = row.join(' ');
+            const dateMatch = joined.match(/(20\d{2})[-./](\d{1,2})[-./](\d{1,2})/);
+            if (!dateMatch) continue;
+            if (row[0] === '월' && row[1] === '예식일') continue;
+
+            const y = dateMatch[1];
+            const m = Number(dateMatch[2]);
+            const d = Number(dateMatch[3]);
+            const dateStr = `${y}-${String(m).padStart(2, '0')}-${d}`;
+            const timeMatch = joined.match(/(\d{1,2}:\d{2})/);
+            const timeStr = timeMatch ? timeMatch[1].padStart(5, '0') : '11:00';
+            extracted.push([String(m), dateStr, timeStr, '대치']);
+        }
+
+        parsedUploadState.target = 'monthly';
+        parsedUploadState.sheetName = 'wedding_monthly';
+        parsedUploadState.headers = ['월', '예식일', '시간', '구분'];
+        parsedUploadState.rows = extracted;
+
+        setUploadBanner(`월간웨딩 ${extracted.length}건 추출 완료.`);
+        renderUploadPreview();
+    }
+
+    async function parseMonthlyImageFile(file) {
+        setUploadBanner('이미지에서 "YYYY년 MM월 운영 스케줄" 및 예식 타임을 인식 중입니다 (약 5~15초 소요)...', 'warn');
+        try {
+            if (typeof Tesseract === 'undefined') {
+                setUploadBanner('이미지 OCR 라이브러리가 로드되지 않았습니다.', 'error');
+                return;
+            }
+            const worker = await Tesseract.createWorker('kor+eng');
+            const ret = await worker.recognize(file);
+            await worker.terminate();
+
+            const text = ret.data.text || '';
+            const titleMatch = text.match(/(20\d{2})\s*년\s*(\d{1,2})\s*월/);
+            const year = titleMatch ? Number(titleMatch[1]) : currentYear;
+            const month = titleMatch ? Number(titleMatch[2]) : currentMonth;
+
+            const extracted = [];
+            const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            let activeDay = null;
+
+            for (const line of lines) {
+                const dayToken = line.match(/^(\d{1,2})(?:일|\s|$)/);
+                if (dayToken && Number(dayToken[1]) >= 1 && Number(dayToken[1]) <= 31) {
+                    activeDay = Number(dayToken[1]);
+                }
+                const times = line.match(/\b(1[0-9]|2[0-1]):(00|30)\b/g);
+                if (activeDay && times) {
+                    for (const t of times) {
+                        const dateStr = `${year}-${String(month).padStart(2, '0')}-${activeDay}`;
+                        extracted.push([String(month), dateStr, t, '대치']);
+                    }
+                }
+            }
+
+            parsedUploadState.target = 'monthly';
+            parsedUploadState.sheetName = 'wedding_monthly';
+            parsedUploadState.headers = ['월', '예식일', '시간', '구분'];
+            parsedUploadState.rows = extracted;
+
+            if (extracted.length === 0) {
+                setUploadBanner(`인식 결과: ${year}년 ${month}월. 표 격자 이미지라 자동 추출이 0건입니다. 월간 스케줄은 엑셀/CSV로 올려주세요.`, 'warn');
+            } else {
+                setUploadBanner(`${year}년 ${month}월 운영 스케줄 이미지에서 ${extracted.length}건 추출 완료.`);
+            }
+            renderUploadPreview();
+        } catch (err) {
+            console.error(err);
+            setUploadBanner('이미지 OCR 처리 중 오류: ' + err.message, 'error');
+        }
+    }
+
+    function renderUploadPreview() {
+        const container = document.getElementById('uploadPreviewContainer');
+        const badge = document.getElementById('previewCountBadge');
+        const btn = document.getElementById('btnSubmitSchedule');
+
+        const { headers, rows } = parsedUploadState;
+        badge.innerText = `${rows.length}건`;
+
+        if (!rows || rows.length === 0) {
+            container.innerHTML = '<div style="padding: 18px; text-align: center; color: #fca5a5; font-size: 13px;">추출된 일정 데이터가 없습니다.</div>';
+            btn.disabled = true;
+            return;
+        }
+
+        let html = '<table class="preview-table"><thead><tr>';
+        headers.forEach(h => { html += `<th>${h}</th>`; });
+        html += '</tr></thead><tbody>';
+
+        rows.forEach(r => {
+            html += '<tr>';
+            r.forEach(cell => {
+                const disp = String(cell || '');
+                html += `<td title="${disp.replace(/"/g, '&quot;')}">${disp.length > 26 ? disp.slice(0, 26) + '…' : disp}</td>`;
+            });
+            html += '</tr>';
+        });
+        html += '</tbody></table>';
+
+        container.innerHTML = html;
+        btn.disabled = false;
+    }
+
+    async function submitScheduleToSheet() {
+        const { target, sheetName, rows } = parsedUploadState;
+        if (!rows || rows.length === 0) return;
+
+        if (!confirm(`[${sheetName}] 시트에 총 ${rows.length}건을 등록하시겠습니까?\n(동일 날짜에 이미 등록된 데이터는 지우고 최신 내용으로 다시 등록됩니다.)`)) {
+            return;
+        }
+
+        const btn = document.getElementById('btnSubmitSchedule');
+        btn.disabled = true;
+        btn.innerText = '등록 전송 중...';
+
+        try {
+            const res = await fetch(SCRIPT_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({
+                    action: 'upsertSchedule',
+                    target: target,
+                    sheetName: sheetName,
+                    rows: rows
+                })
+            });
+
+            const result = await res.json();
+            if (result && result.ok) {
+                alert(`✅ 등록 완료! (${sheetName} 시트: 총 ${result.inserted || rows.length}건 반영)`);
+                closeUploadModal();
+                localStorage.clear();
+                await loadData(true);
+            } else {
+                throw new Error((result && result.error) || '서버 응답 오류');
+            }
+        } catch (err) {
+            console.error(err);
+            alert('❌ 스프레드시트 등록 실패: ' + err.message + '\n(Apps Script에 doPost 코드가 배포되어 있는지 확인해 주세요.)');
+        } finally {
+            btn.disabled = false;
+            btn.innerText = '스프레드시트에 등록';
+        }
     }
 </script>
 
