@@ -1809,7 +1809,7 @@
         parsedUploadState.headers = ['번호', '상담일시', '예식일', '신부신랑명'];
         parsedUploadState.rows = extracted;
 
-        setUploadBanner(`상담일정(consulting) ${extracted.length}건 추출 완료. 기존 동일 날짜 데이터는 교체됩니다.`);
+        setUploadBanner(`상담일정(consult_weekly) ${extracted.length}건 추출 완료. 기존 동일 날짜 데이터는 교체됩니다.`);
         renderUploadPreview();
     }
 
