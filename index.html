@@ -484,6 +484,14 @@
 
                 <div id="uploadStatusBanner" style="display: none; padding: 10px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; background-color: rgba(59, 130, 246, 0.15); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.3);"></div>
 
+                <div id="monthlyTextFallbackWrap" style="display: none; background-color: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 10px; padding: 10px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                        <span style="font-size: 12.5px; color: #cbd5e1; font-weight: 700;">월간 이미지 인식 텍스트 (수정/붙여넣기 가능)</span>
+                        <button type="button" onclick="applyManualMonthlyText()" style="background-color: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 4px 10px; font-size: 12px; font-weight: 700; cursor: pointer;">텍스트로 다시 추출</button>
+                    </div>
+                    <textarea id="monthlyOcrTextInput" rows="4" placeholder="예: 12월 12일 11:00, 13:00, 15:00" style="width: 100%; background-color: #0b0f19; color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 8px; padding: 8px; font-size: 12px; line-height: 1.45; resize: vertical;"></textarea>
+                </div>
+
                 <div>
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                         <span style="font-size: 13px; color: #cbd5e1; font-weight: 700;">3. 추출 결과 미리보기</span>
@@ -1654,6 +1662,10 @@
         document.getElementById('weeklySheetSelectWrap').style.display = 'none';
         document.getElementById('weeklySheetSelect').innerHTML = '';
         document.getElementById('uploadStatusBanner').style.display = 'none';
+        const fbWrap = document.getElementById('monthlyTextFallbackWrap');
+        const fbTa = document.getElementById('monthlyOcrTextInput');
+        if (fbWrap) fbWrap.style.display = 'none';
+        if (fbTa) fbTa.value = '';
         document.getElementById('previewCountBadge').innerText = '0건';
         document.getElementById('uploadPreviewContainer').innerHTML = '<div style="padding: 18px; text-align: center; color: #94a3b8; font-size: 13px;">파일을 첨부하면 추출된 내용이 표시됩니다.</div>';
         document.getElementById('btnSubmitSchedule').disabled = true;
@@ -1932,6 +1944,91 @@
         renderUploadPreview();
     }
 
+    function parseMonthlyScheduleText(rawText, fallbackYear = currentYear, fallbackMonth = currentMonth) {
+        const text = String(rawText || '');
+        const titleMatch = text.match(/(20\d{2})\s*년\s*(\d{1,2})\s*월/);
+        const year = titleMatch ? Number(titleMatch[1]) : fallbackYear;
+        const month = titleMatch ? Number(titleMatch[2]) : fallbackMonth;
+
+        const extracted = [];
+        const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        let activeDay = null;
+        let activeMonth = month;
+        let activeYear = year;
+
+        for (const line of lines) {
+            // 1) 날짜 토큰 추적 ('12월 5일', '5일', '2026-12-05' 등)
+            const fullDateMatch = line.match(/(?:(20\d{2})[-./년]\s*)?(\d{1,2})[-./월]\s*(\d{1,2})일?/);
+            if (fullDateMatch) {
+                const dNum = Number(fullDateMatch[3]);
+                if (dNum >= 1 && dNum <= 31) {
+                    activeDay = dNum;
+                    if (fullDateMatch[1]) activeYear = Number(fullDateMatch[1]);
+                    if (fullDateMatch[2]) activeMonth = Number(fullDateMatch[2]);
+                }
+            } else {
+                const dayOnlyMatch = line.match(/^(?:0?([1-9]|[12]\d|3[01]))일(?:\s|$)/);
+                if (dayOnlyMatch) {
+                    activeDay = Number(dayOnlyMatch[1]);
+                }
+            }
+
+            // 2) '웨딩'이 포함된 줄만 예식 건으로 추출 (발렛/매니저/유도/합/명 줄은 제외)
+            if (!/웨딩/.test(line)) continue;
+
+            const timeMatches = [];
+            for (const m of line.matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g)) {
+                timeMatches.push(`${m[1].padStart(2, '0')}:${m[2]}`);
+            }
+            for (const m of line.matchAll(/\b([01]?\d|2[0-3])\s*시(?:\s*([0-5]\d)\s*분?)?/g)) {
+                const hh = m[1].padStart(2, '0');
+                const mm = m[2] ? m[2].padStart(2, '0') : '00';
+                timeMatches.push(`${hh}:${mm}`);
+            }
+
+            if (activeDay && timeMatches.length > 0) {
+                const yStr = String(activeYear);
+                const mNum = activeMonth;
+                const dStr = String(activeDay).padStart(2, '0');
+                const dateStr = `${yStr}-${String(mNum).padStart(2, '0')}-${dStr}`;
+                for (const t of timeMatches) {
+                    extracted.push([String(mNum), dateStr, t, '대치']);
+                }
+            }
+        }
+
+        // 중복 제거 및 날짜/시간순 정렬
+        const seen = new Set();
+        const deduped = [];
+        for (const r of extracted) {
+            const key = `${r[0]}|${r[1]}|${r[2]}|${r[3]}`;
+            if (!seen.has(key)) {
+                seen.add(key);
+                deduped.push(r);
+            }
+        }
+        deduped.sort((a, b) => a[1].localeCompare(b[1]) || a[2].localeCompare(b[2]));
+
+        parsedUploadState.target = 'monthly';
+        parsedUploadState.sheetName = 'wedding_monthly';
+        parsedUploadState.headers = ['월', '예식일', '시간', '구분'];
+        parsedUploadState.rows = deduped;
+
+        return { year: activeYear, month: activeMonth, count: deduped.length };
+    }
+
+    function applyManualMonthlyText() {
+        const ta = document.getElementById('monthlyOcrTextInput');
+        if (!ta) return;
+        const { year, month, count } = parseMonthlyScheduleText(ta.value);
+        if (count === 0) {
+            setUploadBanner(`${year}년 ${month}월 텍스트에서 날짜/시간을 찾지 못했습니다. (예: 12월 12일 11:00, 13:00)`, 'warn');
+        } else {
+            setUploadBanner(`${year}년 ${month}월 텍스트에서 ${count}건 추출 완료. 미리보기를 확인 후 등록하세요.`);
+        }
+        renderUploadPreview();
+    }
+
     async function parseMonthlyImageFile(file) {
         setUploadBanner('이미지에서 "YYYY년 MM월 운영 스케줄" 및 예식 타임을 인식 중입니다 (약 5~15초 소요)...', 'warn');
         try {
@@ -1944,37 +2041,17 @@
             await worker.terminate();
 
             const text = ret.data.text || '';
-            const titleMatch = text.match(/(20\d{2})\s*년\s*(\d{1,2})\s*월/);
-            const year = titleMatch ? Number(titleMatch[1]) : currentYear;
-            const month = titleMatch ? Number(titleMatch[2]) : currentMonth;
+            const { year, month, count } = parseMonthlyScheduleText(text);
 
-            const extracted = [];
-            const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-            let activeDay = null;
+            const wrap = document.getElementById('monthlyTextFallbackWrap');
+            const ta = document.getElementById('monthlyOcrTextInput');
+            if (wrap) wrap.style.display = 'block';
+            if (ta) ta.value = text.trim();
 
-            for (const line of lines) {
-                const dayToken = line.match(/^(\d{1,2})(?:일|\s|$)/);
-                if (dayToken && Number(dayToken[1]) >= 1 && Number(dayToken[1]) <= 31) {
-                    activeDay = Number(dayToken[1]);
-                }
-                const times = line.match(/\b(1[0-9]|2[0-1]):(00|30)\b/g);
-                if (activeDay && times) {
-                    for (const t of times) {
-                        const dateStr = `${year}-${String(month).padStart(2, '0')}-${activeDay}`;
-                        extracted.push([String(month), dateStr, t, '대치']);
-                    }
-                }
-            }
-
-            parsedUploadState.target = 'monthly';
-            parsedUploadState.sheetName = 'wedding_monthly';
-            parsedUploadState.headers = ['월', '예식일', '시간', '구분'];
-            parsedUploadState.rows = extracted;
-
-            if (extracted.length === 0) {
-                setUploadBanner(`인식 결과: ${year}년 ${month}월. 표 격자 이미지라 자동 추출이 0건입니다. 월간 스케줄은 엑셀/CSV로 올려주세요.`, 'warn');
+            if (count === 0) {
+                setUploadBanner(`인식 결과: ${year}년 ${month}월. 표 격자 이미지라 자동 추출이 0건입니다. 아래 추출 텍스트를 다듬어 [텍스트로 다시 추출]을 누르거나 엑셀/CSV로 올려주세요.`, 'warn');
             } else {
-                setUploadBanner(`${year}년 ${month}월 운영 스케줄 이미지에서 ${extracted.length}건 추출 완료.`);
+                setUploadBanner(`${year}년 ${month}월 운영 스케줄 이미지에서 ${count}건 추출 완료. 아래 텍스트 수정 후 재추출도 가능합니다.`);
             }
             renderUploadPreview();
         } catch (err) {
