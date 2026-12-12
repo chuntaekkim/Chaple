@@ -460,7 +460,7 @@
                         <option value="auto">자동 판별 (파일명·내용 기준)</option>
                         <option value="weekly">주간웨딩 → wedding_weekly</option>
                         <option value="monthly">월간웨딩 → wedding_monthly</option>
-                        <option value="consult">상담일정 → consulting_weekly</option>
+                        <option value="consult">상담일정 → consult_weekly</option>
                     </select>
                 </div>
 
@@ -1805,7 +1805,7 @@
         extracted.forEach((row, i) => { row[0] = String(i + 1); });
 
         parsedUploadState.target = 'consult';
-        parsedUploadState.sheetName = 'consulting_weekly';
+        parsedUploadState.sheetName = 'consult_weekly';
         parsedUploadState.headers = ['번호', '상담일시', '예식일', '신부신랑명'];
         parsedUploadState.rows = extracted;
 
